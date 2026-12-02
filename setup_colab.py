@@ -5,10 +5,12 @@ Usage
     python setup_colab.py
     python setup_colab.py --source /content/drive/MyDrive/DeIT
     python setup_colab.py --source /content --force
+    python setup_colab.py --only tiny-c
 
 It searches the given source directories (and the repo root) for archives,
 extracts them into the layout expected by ``zsl.py``, and prints the results
-directory to use.
+directory to use. A broken/truncated archive prints a warning and is skipped;
+the other datasets are still extracted.
 
 Accepted archive names (case-sensitive stems, any of the listed extensions):
     mini-ImageNet.tar / .tar.gz / .tgz / .zip
@@ -79,6 +81,17 @@ def _move_into_place(src: Path, target: Path) -> None:
         shutil.rmtree(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(src), str(target))
+
+
+def explain_failure(archive: Path, exc: Exception) -> None:
+    """Print a readable diagnosis for a failed extraction."""
+    size = archive.stat().st_size if archive.is_file() else 0
+    print(f"          archive: {archive} ({size:,} bytes)")
+    if isinstance(exc, (tarfile.ReadError, EOFError, zipfile.BadZipFile)):
+        print("          looks truncated or corrupt (incomplete upload?).")
+        print("          re-upload it, or skip this dataset with --only.")
+    elif isinstance(exc, (OSError, RuntimeError)):
+        print(f"          {type(exc).__name__}: {exc}")
 
 
 # --------------------------------------------------------------------------- #
@@ -163,6 +176,9 @@ def main() -> int:
                     help="directory containing archives (repeatable)")
     ap.add_argument("--results", default=None, help="results directory to create")
     ap.add_argument("--force", action="store_true", help="re-extract even if present")
+    ap.add_argument("--only", nargs="+", default=None,
+                    choices=["mini-imagenet", "tiny-c", "cifar10", "cifar100"],
+                    help="extract only these datasets")
     args = ap.parse_args()
 
     sources = [Path(s) for s in (args.source or [])] + DEFAULT_SOURCES
@@ -173,20 +189,25 @@ def main() -> int:
         print(f"  {src}  {'[exists]' if src.is_dir() else ''}")
 
     # mini-ImageNet / Tiny-ImageNet-C
-    for label, target, stems, validator in (
+    for key, label, target, stems, validator in (
         (
+            "mini-imagenet",
             "mini-ImageNet",
             ROOT / "mini-ImageNet",
             ["mini-ImageNet", "mini-imagenet", "mini_imagenet"],
             is_mini_imagenet,
         ),
         (
+            "tiny-c",
             "Tiny-ImageNet-C",
             ROOT / "Tiny-ImageNet-C",
             ["Tiny-ImageNet-C", "tiny-imagenet-c", "Tiny-ImageNet_C", "tiny_imagenet_c"],
             is_tiny_c,
         ),
     ):
+        if args.only is not None and key not in args.only:
+            print(f"[skip]    {label}: not selected by --only")
+            continue
         if target.is_dir() and any(target.iterdir()) and not args.force:
             print(f"[skip]    {label}: already extracted at {target}")
             continue
@@ -195,11 +216,19 @@ def main() -> int:
             print(f"[missing] {label}: no archive found (looked for {stems})")
             continue
         print(f"[extract] {label}: {archive} -> {target}")
-        place_imagefolder(archive, target, validator)
+        try:
+            place_imagefolder(archive, target, validator)
+            print(f"[ok]      {label}: {target}")
+        except Exception as exc:  # one bad archive must not block the rest
+            print(f"[FAILED]  {label}: {exc}")
+            explain_failure(archive, exc)
+            shutil.rmtree(ROOT / (".extract_" + target.name), ignore_errors=True)
+            continue
 
     # CIFAR-10 / CIFAR-100
-    for label, dest_parent, batch_name, stems, marker in (
+    for key, label, dest_parent, batch_name, stems, marker in (
         (
+            "cifar10",
             "CIFAR-10",
             ROOT / "cifar-10-python",
             "cifar-10-batches-py",
@@ -207,6 +236,7 @@ def main() -> int:
             "test_batch",
         ),
         (
+            "cifar100",
             "CIFAR-100",
             ROOT / "cifar-100-python",
             "cifar-100-python",
@@ -214,6 +244,9 @@ def main() -> int:
             "test",
         ),
     ):
+        if args.only is not None and key not in args.only:
+            print(f"[skip]    {label}: not selected by --only")
+            continue
         target = dest_parent / batch_name
         if (target / marker).is_file() and not args.force:
             print(f"[skip]    {label}: already extracted at {target}")
@@ -223,7 +256,14 @@ def main() -> int:
             print(f"[missing] {label}: no archive found; torchvision will download it at run time")
             continue
         print(f"[extract] {label}: {archive} -> {target}")
-        place_cifar(archive, dest_parent, batch_name)
+        try:
+            place_cifar(archive, dest_parent, batch_name)
+            print(f"[ok]      {label}: {target}")
+        except Exception as exc:
+            print(f"[FAILED]  {label}: {exc}")
+            explain_failure(archive, exc)
+            shutil.rmtree(ROOT / (".extract_" + dest_parent.name), ignore_errors=True)
+            continue
 
     results = Path(args.results) if args.results else (
         Path("/content/drive/MyDrive/DeIT/results")
@@ -241,6 +281,8 @@ def main() -> int:
     ]
     for name, ok in checks:
         print(f"  {name:16s} {'OK' if ok else 'MISSING'}")
+    if not checks[0][1] and checks[1][1]:
+        print("  note: mini-ImageNet is not needed for the Tiny-C-only run.")
 
     print(f"\nResults dir: {results}")
     print("\nNext:")
