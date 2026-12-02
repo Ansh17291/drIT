@@ -17,47 +17,54 @@ defenses.
 
 ---
 
-## Quick start on Google Colab (T4/G4)
+## Quick start (local, CPU)
 
-### 1. Put the dataset archives on Drive
+The datasets are expected next to `zsl.py` (already extracted):
 
-Upload to **`/content/drive/MyDrive/DeIT/`**:
+```
+mini-ImageNet/<wnid>/*.JPEG
+cifar-10-python/cifar-10-batches-py/...
+cifar-100-python/cifar-100-python/...
+Tiny-ImageNet-C/<corruption>/<1-5>/<wnid>/*.JPEG
+```
 
-- `mini-ImageNet.tar`
-- `Tiny-ImageNet-C.tar`
+### 1. Install
 
-CIFAR-10/100 are downloaded automatically if the `.gz` archives are absent.
-
-### 2. Clone and install
-
-```bash
-git clone <YOUR_REPO_URL> /content/DeIT
-cd /content/DeIT
+```powershell
 pip install -r requirements.txt
 ```
 
-`torch` and `torchvision` are already on Colab — do **not** reinstall them.
+### 2. Verify
 
-### 3. Run
-
-One command:
-
-```bash
-bash run_colab.sh
-```
-
-Or step by step:
-
-```bash
-python setup_colab.py --source /content/drive/MyDrive/DeIT
+```powershell
 python zsl.py verify
-python zsl.py clean --dataset all
-python zsl.py tiny-c --resume
-python zsl.py summary
 ```
 
-Results go to **`/content/drive/MyDrive/DeIT/results`** by default. Override with
-`--results /some/dir` on any command.
+### 3. Clean evaluation (mini-ImageNet + CIFAR-10 + CIFAR-100)
+
+```powershell
+python zsl.py clean --dataset all --results results
+```
+
+A live progress bar shows batches, ETA, images done, running top-1 and img/s.
+
+### 4. Summary and charts
+
+```powershell
+python zsl.py summary --results results
+```
+
+### 5. Tiny-ImageNet-C (later, resumable)
+
+```powershell
+python zsl.py tiny-c --resume --results results
+```
+
+Results go to `results/`. Override with `--results DIR` on any command.
+
+CPU tuning: `ZSL_BATCH`, `ZSL_WORKERS`, `ZSL_THREADS` (see `plan.md`).
+
+> Optional GPU/Colab variant: see Appendix E of `plan.md`.
 
 ---
 
@@ -66,6 +73,7 @@ Results go to **`/content/drive/MyDrive/DeIT/results`** by default. Override wit
 ```
 .
 ├── zsl.py              # single-file engine + CLI (verify / clean / tiny-c / summary)
+├── linear_probe.py     # optional: frozen features + logistic regression (CIFAR)
 ├── setup_colab.py      # extracts .tar/.tar.gz/.tgz/.zip/.gz datasets
 ├── run_colab.sh        # one-command pipeline
 ├── smoke_test.py       # pipeline check with no datasets or weights
@@ -110,13 +118,32 @@ python zsl.py clean --dataset all --model-name deit_tiny_patch16_224
 
 ---
 
-## Resuming after a Colab disconnect
+## Linear probe (optional, separate protocol)
+
+A supervised transfer baseline in its own file: the backbone stays frozen, a
+`StandardScaler + LogisticRegression` is trained on the official CIFAR train
+split, and accuracy is reported on the test split. It never modifies the
+zero-shot JSONs.
+
+```powershell
+python linear_probe.py --datasets cifar10 cifar100 --results results
+python linear_probe.py --plot-only --results results
+```
+
+- CIFAR-10/100 only — the other two datasets have no local train split.
+- Full run is ~120,000 feature extractions (~2.5–3 h on this CPU), cached under `results/features/`.
+- Writes `lp_cifar_comparison.png` and `lp_all_datasets.png`.
+- Do **not** run it while `tiny-c` is running; both are CPU-bound.
+
+---
+
+## Resuming Tiny-ImageNet-C
 
 `zsl.py tiny-c` writes `results/tiny_c_partial.json` after **every**
-`(corruption, severity)` set. Reconnect, re-run setup, then:
+`(corruption, severity)` set. Re-run the same command to continue:
 
-```bash
-python zsl.py tiny-c --resume --results /content/drive/MyDrive/DeIT/results
+```powershell
+python zsl.py tiny-c --resume --results results
 ```
 
 Do not delete `tiny_c_partial.json` unless you want to restart Tiny-C.

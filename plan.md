@@ -1,10 +1,7 @@
-# DeiT zero-shot ImageNet-1k evaluation — Colab runbook
+# DeiT zero-shot ImageNet-1k evaluation — local runbook
 
-> **Repo-based.** All code lives in this repository. Clone it on Colab and run
-> the commands below — there are no code cells to paste.
->
-> Target: **Google Colab, G4 GPU (NVIDIA T4, 16 GB), CUDA, fp16 AMP.**
-> The same code runs on CPU with no changes (much slower).
+> **Local, CPU-only.** Runs on Windows with the datasets already on disk — no GPU
+> and no Colab. A Colab variant is kept in Appendix E if you ever want it again.
 
 ---
 
@@ -16,8 +13,8 @@ pretrained, original 1000-class head) on four datasets:
 | Dataset | Role | Where it comes from |
 |---|---|---|
 | mini-ImageNet | in-domain ImageNet subset (optimistic) | `mini-ImageNet/` |
-| CIFAR-10 (test) | out-of-domain transfer | auto-download / `cifar-10-python/` |
-| CIFAR-100 (test) | out-of-domain transfer | auto-download / `cifar-100-python/` |
+| CIFAR-10 (test) | out-of-domain transfer | `cifar-10-python/` |
+| CIFAR-100 (test) | out-of-domain transfer | `cifar-100-python/` |
 | Tiny-ImageNet-C | in-domain corrupted ImageNet subset | `Tiny-ImageNet-C/` |
 
 **Protocol:** every dataset class is translated to its ImageNet-1k synset/wnid
@@ -27,103 +24,78 @@ defenses.
 
 ---
 
-## 2. Repository layout
+## 2. Scope of this run
+
+| Phase | When | Command |
+|---|---|---|
+| Clean sets: mini-ImageNet, CIFAR-10, CIFAR-100 | **now** | `python zsl.py clean --dataset all` |
+| Summary + charts | **now** | `python zsl.py summary` |
+| Tiny-ImageNet-C (750k images) | **later** | `python zsl.py tiny-c --resume` |
+
+Tiny-ImageNet-C is wired up and resumable; it is simply not run yet. Nothing
+else in the pipeline depends on it.
+
+---
+
+## 3. Repository layout
 
 ```
 .
 ├── zsl.py              # single-file engine + CLI
-├── setup_colab.py      # extract .tar/.tar.gz/.tgz/.zip/.gz datasets
-├── run_colab.sh        # one-command pipeline
+├── linear_probe.py     # optional: frozen features + logistic regression (CIFAR)
+├── setup_colab.py      # optional: extract .tar/.tar.gz/.tgz/.zip/.gz datasets
+├── run_colab.sh        # optional Colab pipeline
 ├── smoke_test.py       # pipeline check, no datasets or weights
-├── colab.ipynb         # optional notebook with the same steps
+├── colab.ipynb         # optional notebook
 ├── plan.md             # this file
 ├── requirements.txt
 └── .gitignore          # datasets, archives and results are ignored
 ```
 
-`zsl.py` is self-contained: no package imports, no hidden config, no repo modules
-to wire up.
+`zsl.py` is self-contained: no package imports, no hidden config.
 
 ---
 
-## 3. Dataset archives
+## 4. Dataset layout
 
-Upload these to **`/content/drive/MyDrive/DeIT/`**:
-
-- `mini-ImageNet.tar`
-- `Tiny-ImageNet-C.tar`
-- optionally `cifar-10-python.tar.gz` and `cifar-100-python.tar.gz`
-  (if absent, torchvision downloads CIFAR automatically)
-
-`setup_colab.py` accepts `.tar`, `.tar.gz`, `.tgz`, `.zip`, and `.gz`. It searches
-`/content/drive/MyDrive/DeIT`, `/content/drive/MyDrive`, `/content`, and the repo
-root, and it handles both one-level and doubly nested archive layouts.
-
-Expected final layout:
+The datasets are already extracted next to `zsl.py`:
 
 ```
-/content/DeIT/
-├── zsl.py
+DeIT/
 ├── mini-ImageNet/<wnid>/*.JPEG
 ├── cifar-10-python/cifar-10-batches-py/...
 ├── cifar-100-python/cifar-100-python/...
 └── Tiny-ImageNet-C/<corruption>/<1-5>/<wnid>/*.JPEG
 ```
 
+`setup_colab.py` is only needed if you ever have to re-extract an archive
+(`.tar`, `.tar.gz`, `.tgz`, `.zip`, `.gz`). It is not part of the normal local
+run.
+
 ---
 
-## 4. Colab steps
+## 5. Local steps
 
-### Step 0 — Confirm the GPU
+### Step 0 — Open a terminal in the repo
 
-```python
-!nvidia-smi
-import torch
-print("cuda:", torch.cuda.is_available())
-print("gpu :", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "NONE")
+```powershell
+cd "D:\Ansh_Work\Projects\College Projects\major project\DeIT"
+python --version
 ```
 
-Expected: `Tesla T4`, `cuda: True`. If `cuda: False`, restart the runtime. Never
-run `pip install torch` on Colab — it can replace the GPU wheel with a CPU wheel.
+### Step 1 — Check the environment
 
-### Step 1 — Mount Drive
-
-```python
-from google.colab import drive
-drive.mount('/content/drive')
+```powershell
+python -c "import torch, timm; print('torch', torch.__version__); print('timm', timm.__version__); print('cuda', torch.cuda.is_available())"
 ```
 
-### Step 2 — Clone the repo
+Expected on this machine: `torch 2.13.0+cpu`, `timm 1.0.28`, `cuda False`.
+CPU is fine — this runbook is CPU-only by design.
 
-```python
-!git clone <YOUR_REPO_URL> /content/DeIT
-%cd /content/DeIT
-!ls
-```
+### Step 2 — Verify label maps and datasets
 
-If the repo is already cloned, just `%cd /content/DeIT`.
-
-### Step 3 — Install the one extra package
-
-```python
-!pip -q install -r requirements.txt
-```
-
-`torch` and `torchvision` are preinstalled on Colab; leave them alone.
-
-### Step 4 — Extract the datasets
-
-```python
-!python setup_colab.py --source /content/drive/MyDrive/DeIT
-```
-
-Expected final status lines: `mini-ImageNet OK`, `Tiny-ImageNet-C OK`,
-`CIFAR-10 OK`, `CIFAR-100 OK` (or `MISSING` with a download note for CIFAR).
-
-### Step 5 — Verify label maps and datasets
-
-```python
-!python zsl.py verify --results /content/drive/MyDrive/DeIT/results
+```powershell
+python zsl.py verify
 ```
 
 Expected:
@@ -134,75 +106,92 @@ Expected:
 - `mini-ImageNet: 29 classes on disk, unmapped=0`
 - `cifar10: 10000 test images, 10 classes`
 - `cifar100: 10000 test images, 100 classes`
-- `Tiny-ImageNet-C: 15 corruptions, 75 sets`
 - `VERIFY OK`
 
-### Step 6 — Evaluate the three clean sets
+### Step 3 — Evaluate the three clean sets
 
-```python
-!python zsl.py clean --dataset all --results /content/drive/MyDrive/DeIT/results
+```powershell
+python zsl.py clean --dataset all --results results
 ```
 
-### Step 7 — Evaluate Tiny-ImageNet-C (resumable)
+The first run downloads the DeiT-S weights (~90 MB) into the timm cache. Then it
+prints one progress bar per dataset and saves `results/latest_<dataset>.json`
+after each one.
 
-```python
-!python zsl.py tiny-c --resume --results /content/drive/MyDrive/DeIT/results
+If you want a quick sanity check first:
+
+```powershell
+python zsl.py clean --dataset cifar10 --samples 256 --results results
 ```
 
-- Writes `tiny_c_partial.json` after **every** `(corruption, severity)` set.
-- After a disconnect, re-run this exact command; completed sets are skipped.
-- Sampled run: `!python zsl.py tiny-c --samples 1000 --resume --results ...`
-  (1,000 images per set = 75,000 images, full 15 × 5 coverage).
+### Step 4 — Summary and charts
 
-### Step 8 — Summary and charts
-
-```python
-!python zsl.py summary --results /content/drive/MyDrive/DeIT/results
+```powershell
+python zsl.py summary --results results
 ```
 
-### Step 9 — Or run everything in one command
+Writes `results/summary.md`, `results/summary.json`, and `results/clean_accuracy.png`
+(grouped Top-1 / Top-5 bars with Wilson 95% CI). The Tiny-C charts appear only
+once `tiny-c` has run.
 
-```python
-!bash run_colab.sh
+### Step 5 — Tiny-ImageNet-C (later)
+
+```powershell
+python zsl.py tiny-c --resume --results results
 ```
 
-`run_colab.sh` does setup → verify → clean → Tiny-C → summary, using
-`/content/drive/MyDrive/DeIT` as the archive source and results directory by
-default. Override with two arguments:
-
-```bash
-bash run_colab.sh /path/to/archives /path/to/results
-```
+- Writes `results/tiny_c_partial.json` after **every** `(corruption, severity)`
+  set, so stopping and restarting loses at most one set.
+- Quick sampled version: `--samples 100` gives 7,500 images (15 × 5 × 100).
+- Subset: `--corruptions gaussian_noise shot_noise --severities 1 5`.
 
 ---
 
-## 5. Resume after a disconnect
+## 6. Reading the progress bar
 
-1. Reconnect and re-run Steps 1–4 (fresh VM needs Drive + datasets + code).
-2. Re-run Step 7:
+Each dataset prints one bar:
 
-```python
-!python zsl.py tiny-c --resume --results /content/drive/MyDrive/DeIT/results
+```
+cifar10:  75%|#######5  | 12/16 [01:14<00:12, 3.04s/batch, img 384/512 | top1 16.41% | 5.2 img/s]
 ```
 
-`tiny_c_partial.json` lives on Drive, so completed sets are not repeated. Do not
-delete it unless you intend to restart Tiny-C.
+| Field | Meaning |
+|---|---|
+| `12/16` | batches completed / total |
+| `[01:14<00:12]` | elapsed / estimated remaining |
+| `3.04s/batch` | seconds per batch |
+| `img 384/512` | images completed / dataset size |
+| `top1 16.41%` | running top-1 accuracy so far |
+| `5.2 img/s` | running throughput |
+
+When the bar finishes, a plain summary line is printed:
+
+```
+[cifar10] 512 images | top1 15.43% | top5 42.19% | 5.9 img/s | 87.1s
+```
+
+The bar is live, so a moving ETA means it is actually executing. A frozen bar
+with a rising `s/batch` usually means another CPU-heavy program is competing.
 
 ---
 
-## 6. Command reference
+## 7. Command reference
 
-```bash
+```powershell
 # verify mappings + dataset presence
 python zsl.py verify
 
 # clean sets
 python zsl.py clean --dataset all
 python zsl.py clean --dataset cifar10
+python zsl.py clean --dataset mini-imagenet
 
-# Tiny-C (resumable)
+# quick sanity check on a subset
+python zsl.py clean --dataset cifar10 --samples 256
+
+# Tiny-C (resumable, later)
 python zsl.py tiny-c --resume
-python zsl.py tiny-c --samples 1000 --resume
+python zsl.py tiny-c --samples 100 --resume
 python zsl.py tiny-c --corruptions gaussian_noise shot_noise --severities 1 5
 
 # summary + charts only
@@ -212,25 +201,38 @@ python zsl.py summary
 python zsl.py clean --dataset all --model-name deit_tiny_patch16_224
 
 # results directory (works on every subcommand)
-python zsl.py verify --results /content/drive/MyDrive/DeIT/results
+python zsl.py clean --dataset all --results results
 ```
 
-`ZSL_RESULTS` and `ZSL_MODEL` environment variables are also supported; the CLI
-flags take precedence.
+Environment variables (CLI flags take precedence):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ZSL_MODEL` | `deit_small_patch16_224` | model variant |
+| `ZSL_RESULTS` | `results` | output directory |
+| `ZSL_BATCH` | `64` (CPU) | batch size |
+| `ZSL_WORKERS` | `2` (CPU) | DataLoader workers; `0` disables them |
+| `ZSL_THREADS` | all logical CPUs | torch intra-op threads |
+
+Example:
+
+```powershell
+$env:ZSL_BATCH="128"; $env:ZSL_THREADS="8"; python zsl.py clean --dataset all
+```
 
 ---
 
-## 7. Protocol and locked decisions
+## 8. Protocol and locked decisions
 
 | Item | Decision |
 |---|---|
-| **Execution** | Google Colab G4 / NVIDIA T4 (16 GB), CUDA, fp16 AMP, batch 128, 2 DataLoader workers. |
+| **Execution** | Local Windows CPU (AMD Ryzen 5 7520U, 4C/8T, 15 GB RAM). No GPU. |
 | **Model** | `timm` → `deit_small_patch16_224` (`fb_in1k`), ImageNet-1k pretrained, **original 1000-class head**. |
 | **No training** | No fine-tuning, no new heads, no dataset-specific training. |
 | **No attacks** | No adversarial attacks, no defenses, no blockchain, no in-memory corruption generation. |
 | **Scoring** | **Zero-shot ImageNet-1k label mapping**: dataset class → wnid → 1000-way index. Top-1 / top-5. |
 | **Tiny-ImageNet-C** | Evaluate the **shipped corrupted JPEGs** directly, one plain forward-pass run per `(corruption, severity)` folder. No mCE normalization. |
-| **Results** | `/content/drive/MyDrive/DeIT/results` (Drive, survives disconnects). |
+| **Results** | `results/` next to `zsl.py`. |
 | **Out of scope** | Training, FGSM/PGD/C&W, preprocessing defenses, detection, blockchain, mCE, fine-tuned heads. |
 
 Reported numbers must always be labeled **zero-shot ImageNet-1k mapping**, never
@@ -238,62 +240,112 @@ Reported numbers must always be labeled **zero-shot ImageNet-1k mapping**, never
 
 ---
 
-## 8. Model variants
+## 9. Model variants
 
 | `ZSL_MODEL` / `--model-name` | Params | Notes |
 |---|---|---|
 | `deit_small_patch16_224` ← default | 22.05 M | Non-distilled DeiT-S; single logit tensor. |
 | `deit_small_distilled_patch16_224` | 22.44 M | Distilled; `eval()` averages the two heads. |
-| `deit_tiny_patch16_224` | 5.72 M | Faster, lower accuracy. |
-| `deit_base_patch16_224` | 86.57 M | Larger, slower on T4, still fits. |
+| `deit_tiny_patch16_224` | 5.72 M | Faster on CPU, lower accuracy. |
+| `deit_base_patch16_224` | 86.57 M | Much slower on CPU; only if you have time. |
 | `deit3_small_patch16_224.fb_in1k` | 22.44 M | DeiT III alternative. |
 
 ---
 
-## 9. Runtime estimates (T4, fp16, batch 128)
+## 10. Runtime estimates
+
+Measured on this machine (Ryzen 5 7520U, 8 threads, batch 64–128, no GPU):
+roughly **10–14 images/s** end to end, depending on how much else is running.
 
 | Run | Images | Estimate |
 |---|---:|---:|
-| mini-ImageNet (full) | 17,382 | ~1–2 min |
-| CIFAR-10 (full) | 10,000 | ~1 min |
-| CIFAR-100 (full) | 10,000 | ~1 min |
-| Tiny-ImageNet-C (full) | 750,000 | ~30–60 min |
-| **Total** | **~787,000** | **≈ 35–65 min** |
+| mini-ImageNet (full) | 17,382 | ~25–30 min |
+| CIFAR-10 (full) | 10,000 | ~13–17 min |
+| CIFAR-100 (full) | 10,000 | ~13–17 min |
+| **Clean total** | **37,382** | **~50–65 min** |
+| Tiny-ImageNet-C (full, later) | 750,000 | ~15–20 h |
+| Tiny-ImageNet-C (`--samples 100`, later) | 7,500 | ~10–15 min |
 
-If the GPU is shared or throttled, use `--samples 1000` on Tiny-C; it still covers
-all 15 corruptions × 5 severities.
+The clean run is the part you are doing now. Tiny-C at full scale is the reason
+it was left for later; the sampled version gives the same 15 × 5 coverage in
+minutes.
 
 ---
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `cuda: False` | Runtime → Restart; do not `pip install torch`. |
-| `CUDA out of memory` | Set `EVAL_BATCH_SIZE` to 64: edit the `IS_COLAB` branch in `zsl.py` (`batch, workers = 64, 2`). |
-| `mini-ImageNet: MISSING` | Upload `mini-ImageNet.tar` to Drive; re-run `setup_colab.py`. |
-| `Tiny-ImageNet-C: MISSING` | Upload `Tiny-ImageNet-C.tar`; the extractor and `zsl.py` both auto-detect one- or two-level nesting. |
+| Progress bar frozen at the first batch | DataLoader workers are starting (Windows spawn is slow). Wait ~20 s; if it persists, set `ZSL_WORKERS=0`. |
+| `RuntimeError: DataLoader worker (pid ...) is killed` | Windows memory pressure. Set `$env:ZSL_WORKERS="0"` and re-run. |
+| Very slow (`< 5 img/s`) | Close other apps; set `$env:ZSL_THREADS="8"`; keep batch at 64–128. |
+| `CUDA out of memory` | Not applicable — this run is CPU. |
+| `mini-ImageNet: MISSING` | The folder must sit next to `zsl.py`; re-extract with `setup_colab.py`. |
+| `Tiny-ImageNet-C: MISSING` | Only matters for `tiny-c`; extract `Tiny-ImageNet-C.tar` when you get to it. |
 | `No curated ImageNet-1k wnid` | A CIFAR class name changed; update `CIFAR10_WNIDS` / `CIFAR100_WNIDS` in `zsl.py` and re-run `verify`. |
-| DataLoader worker errors | In `zsl.py`, set `workers = 0` in the `IS_COLAB` branch. |
-| Tiny-C too slow | `--samples 1000`, or `--corruptions ... --severities ...`, or `--resume`. |
-| Results missing after restart | They were written to `/content`, not Drive; pass `--results /content/drive/MyDrive/DeIT/results`. |
-| `summary.md` missing | Run `python zsl.py summary` after at least one result JSON exists. |
-| `timm` API error | `pip install -q "timm>=1.0.28"`; `zsl.py` falls back to `synsets()` / `_synsets`. |
-| Near-chance accuracy | Treat as a bug: check the mapping, 1000-class head, and tuple logits. |
+| `summary.md` missing | Run `python zsl.py summary` after at least one `latest_*.json` exists. |
+| Near-chance accuracy | Treat as a bug: check the mapping, the 1000-class head, and tuple logits. |
+| Model download stalls | Re-run; timm caches under `%USERPROFILE%\.cache\huggingface`. |
 
 ---
 
-## 11. Success criteria
+## 12. Success criteria
 
-- [ ] Colab T4 detected; `torch.cuda.is_available() == True`; fp16 AMP in the log line.
 - [ ] `python zsl.py verify` prints `VERIFY OK`.
-- [ ] One shared `deit_small_patch16_224` evaluated on all four datasets with one protocol.
-- [ ] Four result JSONs (plus Tiny-C per-set data) with full provenance.
-- [ ] `summary.md`, `clean_accuracy.png`, `tiny_c_severity.png` generated from real JSON.
-- [ ] A disconnect during Tiny-C resumes with `--resume` without redoing completed sets.
-- [ ] `summary.md` states plainly: zero-shot ImageNet-1k mapping; mini-ImageNet and
-      Tiny-ImageNet-C are in-domain ImageNet subsets (optimistic); CIFAR is
-      out-of-domain; no fine-tuning or attacks.
+- [ ] One shared `deit_small_patch16_224` evaluated on mini-ImageNet, CIFAR-10 and CIFAR-100 with one protocol.
+- [ ] A live progress bar with ETA and running top-1 for every dataset.
+- [ ] Three `latest_*.json` files with full provenance.
+- [ ] `summary.md` and `clean_accuracy.png` generated from those JSONs.
+- [ ] `summary.md` states plainly: zero-shot ImageNet-1k mapping; mini-ImageNet is
+      in-domain (optimistic); CIFAR is out-of-domain; no fine-tuning or attacks.
+- [ ] Tiny-ImageNet-C still runnable later with `--resume` (not required now).
+
+---
+
+## 13. Linear probe (optional, separate experiment)
+
+The zero-shot pipeline never trains anything. Linear probing is a **supervised
+transfer baseline** kept in its own file, `linear_probe.py`, so the zero-shot
+JSONs are never touched.
+
+What it does:
+
+1. Freezes the same `deit_small_patch16_224` backbone.
+2. Extracts the 384-d CLS feature for every CIFAR-10/100 train and test image,
+   caching them under `results/features/`.
+3. Fits a `StandardScaler` + multinomial `LogisticRegression` on the official
+   **train** split.
+4. Evaluates on the official **test** split and writes separate JSONs.
+
+Only CIFAR-10/100 are probed: they are the datasets with a standard train split
+in this setup. mini-ImageNet and Tiny-ImageNet-C have no suitable local train
+split, so they stay zero-shot only.
+
+```powershell
+# full run: 120,000 feature extractions (~2.5-3 h on this CPU)
+python linear_probe.py --datasets cifar10 cifar100 --results results
+
+# re-render charts from existing JSONs
+python linear_probe.py --plot-only --results results
+```
+
+Quick test (small subsets, minutes):
+
+```powershell
+python linear_probe.py --datasets cifar10 --max-train 5000 --max-test 2000 --results results
+```
+
+Outputs:
+
+- `latest_linear_probe_cifar10.json`, `latest_linear_probe_cifar100.json`
+- `lp_cifar_comparison.png` — zero-shot vs linear probe, CIFAR-10/100
+- `lp_all_datasets.png` — all four datasets by protocol
+
+Do **not** run it at the same time as `tiny-c`: both are CPU-bound and would
+roughly halve each other's throughput. Run them sequentially.
+
+Report both numbers as separate protocols ("zero-shot ImageNet-1k mapping" and
+"linear probe on frozen features"), never merged into one score.
 
 ---
 
@@ -482,24 +534,58 @@ Tiny-ImageNet-C adds `corruptions[corruption][severity]`, `severity_mean`,
 
 ---
 
-## Appendix D - One-screen command summary
+---
+
+## Appendix D - One-screen command summary (local)
+
+```powershell
+cd "D:\Ansh_Work\Projects\College Projects\major project\DeIT"
+
+python zsl.py verify
+python zsl.py clean --dataset all --results results
+python zsl.py summary --results results
+
+# optional linear-probe baseline (separate protocol, do not run with tiny-c)
+python linear_probe.py --datasets cifar10 cifar100 --results results
+python linear_probe.py --plot-only --results results
+```
+
+Later, Tiny-ImageNet-C:
+
+```powershell
+python zsl.py tiny-c --samples 100 --resume --results results   # quick, ~10-15 min
+python zsl.py tiny-c --resume --results results                 # full, ~15-20 h
+```
+
+Quick sanity check without waiting for a full dataset:
+
+```powershell
+python zsl.py clean --dataset cifar10 --samples 256 --results results
+```
+
+---
+
+## Appendix E - Optional Colab variant
+
+Only needed if you go back to a GPU. The same `zsl.py` runs unchanged.
 
 ```python
-# Colab
-from google.colab import drive; drive.mount('/content/drive')
-!git clone <YOUR_REPO_URL> /content/DeIT
-%cd /content/DeIT
+from google.colab import drive
+drive.mount('/content/drive')
+
+!git clone https://github.com/Ansh17291/drIT.git /content/drIT
+%cd /content/drIT
 !pip -q install -r requirements.txt
 
-!python setup_colab.py --source /content/drive/MyDrive/DeIT
-!python zsl.py verify --results /content/drive/MyDrive/DeIT/results
-!python zsl.py clean --dataset all --results /content/drive/MyDrive/DeIT/results
-!python zsl.py tiny-c --resume --results /content/drive/MyDrive/DeIT/results
-!python zsl.py summary --results /content/drive/MyDrive/DeIT/results
+!python setup_colab.py --source /content/drive/MyDrive/drIT --results /content/drive/MyDrive/drIT/results
+!python zsl.py verify --results /content/drive/MyDrive/drIT/results
+!python zsl.py clean --dataset all --results /content/drive/MyDrive/drIT/results
+!python zsl.py tiny-c --resume --results /content/drive/MyDrive/drIT/results
+!python zsl.py summary --results /content/drive/MyDrive/drIT/results
 ```
 
-Or run everything at once:
+Notes:
 
-```bash
-bash run_colab.sh
-```
+- Never `pip install torch` on Colab; it can replace the CUDA wheel.
+- On a T4/G4 the clean sets take ~3-5 min and full Tiny-C ~30-60 min.
+- Results on Drive survive disconnects; `tiny_c_partial.json` makes Tiny-C resumable.

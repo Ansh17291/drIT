@@ -7,3 +7,4 @@ numpy>=1.26
 matplotlib>=3.8
 Pillow>=10.0
 tqdm>=4.66
+scikit-learn>=1.3

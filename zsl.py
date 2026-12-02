@@ -108,12 +108,25 @@ def runtime():
             "amp": amp,
             "use_amp": True,
         }
+    cpus = os.cpu_count() or 1
+    threads = int(os.environ.get("ZSL_THREADS", "0") or 0) or cpus
+    threads = max(1, min(threads, cpus))
+    torch.set_num_threads(threads)
+    batch = int(os.environ.get("ZSL_BATCH", "0") or 0) or (64 if cpus >= 4 else 32)
+    workers_env = os.environ.get("ZSL_WORKERS")
+    if workers_env is None:
+        # Windows spawn is slow and fragile; 0 is fast enough here because the
+        # transform cost is small relative to DeiT-S inference on CPU.
+        workers = 0
+    else:
+        workers = max(0, int(workers_env))
     return {
         "device": "cpu",
         "gpu": "CPU",
         "vram": 0.0,
-        "batch": 32,
-        "workers": min(4, os.cpu_count() or 1),
+        "batch": batch,
+        "workers": workers,
+        "threads": threads,
         "amp": None,
         "use_amp": False,
     }
@@ -491,8 +504,22 @@ def wilson_ci(correct, total, z=1.96):
 def evaluate(model, loader, desc="eval"):
     model.eval()
     correct = top5 = total = 0
+    n_images = len(loader.dataset) if hasattr(loader, "dataset") else None
     start = time.perf_counter()
-    iterator = tqdm(loader, desc=desc, leave=False, unit="batch") if tqdm else loader
+
+    bar = None
+    if tqdm:
+        bar = tqdm(
+            loader,
+            desc=desc,
+            total=len(loader) if hasattr(loader, "__len__") else None,
+            unit="batch",
+            leave=True,
+            dynamic_ncols=True,
+            mininterval=0.3,
+        )
+    iterator = bar if bar is not None else loader
+
     for images, targets in iterator:
         images = images.to(RT["device"], non_blocking=True)
         targets = targets.to(RT["device"], non_blocking=True)
@@ -508,10 +535,29 @@ def evaluate(model, loader, desc="eval"):
         correct += int((logits.argmax(1) == targets).sum())
         top5 += int((logits.topk(5, 1).indices == targets[:, None]).any(1).sum())
         total += int(targets.numel())
+
+        if bar is not None:
+            elapsed = time.perf_counter() - start
+            rate = total / elapsed if elapsed > 0 else 0.0
+            seen = f"{total:,}"
+            if n_images:
+                seen += f"/{n_images:,}"
+            bar.set_postfix_str(
+                f"img {seen} | top1 {100.0 * correct / total:5.2f}% | {rate:5.1f} img/s"
+            )
+
     elapsed = time.perf_counter() - start
+    if bar is not None:
+        bar.close()
+    acc = correct / total if total else 0.0
+    print(
+        f"[{desc}] {total:,} images | top1 {100.0 * acc:.2f}% | "
+        f"top5 {100.0 * top5 / total:.2f}% | "
+        f"{total / elapsed:.1f} img/s | {elapsed:.1f}s"
+    )
     return {
-        "top1_accuracy": correct / total,
-        "top5_accuracy": top5 / total,
+        "top1_accuracy": acc,
+        "top5_accuracy": top5 / total if total else 0.0,
         "correct": correct,
         "top5_correct": top5,
         "total": total,
@@ -1002,8 +1048,8 @@ def main(argv=None):
     print("=" * 72)
     print(
         f"device={RT['device']} gpu={RT['gpu']} batch={RT['batch']} "
-        f"workers={RT['workers']} amp={RT['amp'] if RT['use_amp'] else 'off'} "
-        f"colab={IS_COLAB}"
+        f"workers={RT['workers']} threads={RT.get('threads', '-')} "
+        f"amp={RT['amp'] if RT['use_amp'] else 'off'} colab={IS_COLAB}"
     )
     print(f"model={MODEL_NAME} results={RESULTS}")
     print("=" * 72)
