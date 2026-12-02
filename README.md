@@ -121,19 +121,32 @@ python zsl.py clean --dataset all --model-name deit_tiny_patch16_224
 ## Linear probe (optional, separate protocol)
 
 A supervised transfer baseline in its own file: the backbone stays frozen, a
-`StandardScaler + LogisticRegression` is trained on the official CIFAR train
-split, and accuracy is reported on the test split. It never modifies the
-zero-shot JSONs.
+`StandardScaler + LogisticRegression` is trained on top of the 384-d CLS
+features. It never modifies the zero-shot JSONs.
+
+| Dataset | Probe protocol |
+|---|---|
+| CIFAR-10 / CIFAR-100 | official 50k train -> official 10k test |
+| mini-ImageNet | stratified 80/20 split (this copy has no official split) |
+| Tiny-ImageNet-C | fit on severity 1, test on severity 5 (no clean train split) |
 
 ```powershell
+# everything
+python linear_probe.py --results results
+
+# individual protocols
 python linear_probe.py --datasets cifar10 cifar100 --results results
+python linear_probe.py --datasets mini-imagenet --results results
+python linear_probe.py --datasets tiny-c --results results
+
+# re-render charts only
 python linear_probe.py --plot-only --results results
 ```
 
-- CIFAR-10/100 only — the other two datasets have no local train split.
-- Full run is ~120,000 feature extractions (~2.5–3 h on this CPU), cached under `results/features/`.
-- Writes `lp_cifar_comparison.png` and `lp_all_datasets.png`.
-- Do **not** run it while `tiny-c` is running; both are CPU-bound.
+- Feature caches go to `results/features/` (~120k CIFAR, ~17k mini, 300k Tiny-C images).
+- Writes `lp_cifar_comparison.png`, `lp_all_datasets.png`, `lp_tiny_c_corruptions.png`.
+- Report the Tiny-C number as "severity-1 -> severity-5 probe", never as a standard linear probe.
+- Do **not** run it on CPU while `tiny-c` is running; both compete for the same cores.
 
 ---
 

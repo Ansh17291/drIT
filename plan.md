@@ -311,19 +311,28 @@ JSONs are never touched.
 What it does:
 
 1. Freezes the same `deit_small_patch16_224` backbone.
-2. Extracts the 384-d CLS feature for every CIFAR-10/100 train and test image,
-   caching them under `results/features/`.
-3. Fits a `StandardScaler` + multinomial `LogisticRegression` on the official
-   **train** split.
-4. Evaluates on the official **test** split and writes separate JSONs.
+2. Extracts the 384-d CLS feature for every image, caching them under
+   `results/features/`.
+3. Fits a `StandardScaler` + multinomial `LogisticRegression`.
+4. Evaluates top-1 / top-5 (Wilson 95% CI) on a held-out split and writes
+   separate JSONs.
 
-Only CIFAR-10/100 are probed: they are the datasets with a standard train split
-in this setup. mini-ImageNet and Tiny-ImageNet-C have no suitable local train
-split, so they stay zero-shot only.
+Per-dataset protocols, because only two datasets have an official train split:
+
+| Dataset | Protocol | Why |
+|---|---|---|
+| CIFAR-10 / CIFAR-100 | official 50k train -> official 10k test | textbook linear probe |
+| mini-ImageNet | stratified 80/20 split, seeded | this copy (29 classes) has no split |
+| Tiny-ImageNet-C | fit on severity 1, test on severity 5 | shipped corrupted test images only |
 
 ```powershell
-# full run: 120,000 feature extractions (~2.5-3 h on this CPU)
+# everything (~4 h on this CPU)
+python linear_probe.py --results results
+
+# per protocol
 python linear_probe.py --datasets cifar10 cifar100 --results results
+python linear_probe.py --datasets mini-imagenet --results results
+python linear_probe.py --datasets tiny-c --results results
 
 # re-render charts from existing JSONs
 python linear_probe.py --plot-only --results results
@@ -333,19 +342,31 @@ Quick test (small subsets, minutes):
 
 ```powershell
 python linear_probe.py --datasets cifar10 --max-train 5000 --max-test 2000 --results results
+python linear_probe.py --datasets tiny-c --max-train 15000 --max-test 5000 --results results
+```
+
+On GPU (Colab), keep the feature cache off Drive:
+
+```python
+!python linear_probe.py --datasets cifar10 cifar100 tiny-c \
+    --results /content/drive/MyDrive/drIT/results \
+    --cache-dir /content/features
 ```
 
 Outputs:
 
-- `latest_linear_probe_cifar10.json`, `latest_linear_probe_cifar100.json`
-- `lp_cifar_comparison.png` — zero-shot vs linear probe, CIFAR-10/100
-- `lp_all_datasets.png` — all four datasets by protocol
+- `latest_linear_probe_{mini-imagenet,cifar10,cifar100,tiny-c}.json`
+- `lp_cifar_comparison.png` - zero-shot vs probe, CIFAR-10/100
+- `lp_all_datasets.png` - all four datasets by protocol
+- `lp_tiny_c_corruptions.png` - Tiny-C per corruption, zero-shot vs probe
 
 Do **not** run it at the same time as `tiny-c`: both are CPU-bound and would
 roughly halve each other's throughput. Run them sequentially.
 
-Report both numbers as separate protocols ("zero-shot ImageNet-1k mapping" and
-"linear probe on frozen features"), never merged into one score.
+Report the numbers as separate protocols ("zero-shot ImageNet-1k mapping" and
+"linear probe on frozen features"), never merged into one score. Always state
+the Tiny-C probe as "severity-1 -> severity-5", since no clean train split
+exists for that dataset.
 
 ---
 
